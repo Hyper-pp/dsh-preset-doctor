@@ -12,9 +12,11 @@ import {
     collectSessionFiles,
     fixAll,
     fixOne,
+    parseFirstFrame,
     parseFixArgs,
     resolveDshHome,
     scanAll,
+    scanOne,
     sessionIdOf,
     validPresets,
     SESSION_FILE,
@@ -120,7 +122,40 @@ try {
     assert.deepEqual(parseFixArgs('ops-ptc liangshen --to cordis'), { names: ['ops-ptc', 'liangshen'], to: 'cordis' });
     assert.deepEqual(parseFixArgs('--to standard'), { names: [], to: 'standard' });
 
-    console.log('✅ doctor.js 全部断言通过');
+    // ---------- 多帧安全（v0.1.1 回归测试） ----------
+    // 造一个"元数据帧 + 两个正文帧"的会话文件
+    const mfDir = join(home, 'sessions', 'ws-mf', 'session-mf');
+    await mkdir(mfDir, { recursive: true });
+    const mfPath = join(mfDir, SESSION_FILE);
+    const f1 = zstdCompressSync(Buffer.from('{"type":"session","version":4,"id":"session-mf","agentPreset":"ops-ptc"}\n', 'utf8'));
+    const f2 = zstdCompressSync(Buffer.from('{"type":"event","text":"第一段正文 🌏"}\n', 'utf8'));
+    const f3 = zstdCompressSync(Buffer.from('{"type":"event","text":"第二段正文"}\n', 'utf8'));
+    await writeFile(mfPath, Buffer.concat([f1, f2, f3]));
+
+    // 解析：第一帧是元数据，且检测到多帧
+    const raw0 = await readFile(mfPath);
+    const pf = parseFirstFrame(raw0);
+    assert.match(pf.text, /"agentPreset":"ops-ptc"/);
+    assert.ok(raw0.length - pf.end > 0, '应检测到正文帧');
+
+    const sc = await scanOne(mfPath, join(home, 'sessions'));
+    assert.equal(sc.status, 'ok');
+    assert.equal(sc.multiFrame, true);
+
+    // 修复后：尾部帧必须逐字节保留
+    const bakMf = join(home, 'backups', 'mf');
+    const rMf = await fixOne(mfPath, join(home, 'sessions'), 'standard', bakMf, new Set(['ops-ptc']));
+    assert.equal(rMf.status, 'fixed');
+    const after = await readFile(mfPath);
+    const pf2 = parseFirstFrame(after);
+    assert.match(pf2.text, /"agentPreset":"standard"/);
+    assert.ok(after.subarray(pf2.end).equals(Buffer.concat([f2, f3])), '正文帧必须逐字节一致');
+
+    // 备份仍是原始多帧原样
+    const bakBytes = await readFile(join(bakMf, 'ws-mf', 'session-mf', SESSION_FILE));
+    assert.deepEqual(bakBytes.subarray(bakBytes.length - f2.length - f3.length), Buffer.concat([f2, f3]));
+
+    console.log('✅ doctor.js 全部断言通过（含多帧安全回归）');
 } finally {
     await rm(home, { recursive: true, force: true }).catch(() => {});
 }

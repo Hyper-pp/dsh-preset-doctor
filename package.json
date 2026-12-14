@@ -1,6 +1,6 @@
 {
   "name": "dsh-preset-doctor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "扫描并修复 DSH 旧会话绑定的失效 agent 预设（agent-preset/not-found 自救工具）：自动备份、原子写回、逐文件校验，聊天内容零改动 / Scan & repair sessions bound to missing agent presets",
   "license": "MIT",
   "type": "module",
